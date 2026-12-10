@@ -2,7 +2,16 @@ export type RankCode = "L" | "H";
 
 export type PieceName = "Testa" | "Busto" | "Braccia" | "Vita" | "Gambe";
 
-export type PageId = "landing" | "collection" | "armors" | "rank-L" | "rank-H" | "weapons" | "set-builder" | "forum";
+export type PageId =
+  | "landing"
+  | "collection"
+  | "armors"
+  | "rank-L"
+  | "rank-H"
+  | "weapons"
+  | "set-builder"
+  | "forum"
+  | "profile";
 
 export type ForumCategory =
   | "Generale"
@@ -16,12 +25,34 @@ export interface HunterProfile {
   createdAt: number;
   locked: true;
   isBanned?: boolean;
+  bio?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  isPrivate?: boolean;
+}
+
+export interface PublicHunterProfileResponse {
+  canView: boolean;
+  isPrivate: boolean;
+  isSelf: boolean;
+  profile: {
+    userId: string;
+    nickname: string;
+    createdAt?: number;
+    bio?: string;
+    avatarUrl?: string;
+    bannerUrl?: string;
+    isPrivate?: boolean;
+    isBanned?: boolean;
+  };
+  posts: ForumPost[];
 }
 
 export interface ForumPost {
   id: string;
   authorId: string;
   authorNickname: string;
+  authorAvatarUrl?: string;
   category: ForumCategory;
   content: string;
   createdAt: number;
@@ -36,6 +67,7 @@ export interface ForumComment {
   postId: string;
   authorId: string;
   authorNickname: string;
+  authorAvatarUrl?: string;
   content: string;
   createdAt: number;
   isAdmin?: boolean;
@@ -63,6 +95,8 @@ export interface KnownHunter {
   nickname: string;
   createdAt: number;
   isBanned?: boolean;
+  avatarUrl?: string;
+  isPrivate?: boolean;
 }
 
 export type CompletionFilter = "all" | "incomplete" | "completed";

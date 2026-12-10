@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import type {
   ArmorSet,
   CompletionFilter,
+  HunterProfile,
   PageId,
   ProgressMap,
   RankCode,
@@ -25,11 +26,11 @@ import {
   saveProgress,
   saveWeaponProgress,
 } from "./utils/progress";
-import { downloadOfflineHtml } from "./utils/offlineHtmlExport";
 import { BackgroundParallax } from "./components/BackgroundParallax";
 import { Navbar } from "./components/Navbar";
 import { CollectionView, LandingView } from "./components/LandingView";
 import { ForumView } from "./components/ForumView";
+import { ProfileView } from "./components/ProfileView";
 import { SetBuilderView } from "./components/SetBuilderView";
 import { WeaponsCollectionView } from "./components/WeaponsCollectionView";
 import { RankBanner } from "./components/RankBanner";
@@ -45,15 +46,18 @@ import {
   WildsScoutflyCrest,
 } from "./components/WildsUiMotifs";
 import {
+  AccountOptionsModal,
   BootIntroModal,
-  PersonalizationModal,
   RankInfoModal,
   SkillsDirectoryModal,
   WeaponElementModal,
 } from "./components/Modals";
 import {
+  fetchCurrentSession,
   getStoredAdminCode,
+  logoutHunterAccount,
   setStoredAdminCode,
+  subscribeToSessionSync,
   verifyAdminCode,
 } from "./services/forumService";
 import { signOutFirebaseAdmin } from "./firebaseConfig";
@@ -82,11 +86,34 @@ const PAGE_TO_HASH: Record<PageId, string> = {
   weapons: "#collezione-armi",
   "set-builder": "#crea-set",
   forum: "#forum",
+  profile: "#profilo",
 };
 
+function parseRouteFromHash(): { page: PageId; profileUserId: string | null } {
+  const rawHash = window.location.hash || "";
+  const lower = rawHash.toLowerCase();
+  if (lower === "#profilo" || lower === "#profilo/") {
+    return { page: "profile", profileUserId: null };
+  }
+  if (lower.startsWith("#profilo/")) {
+    const rawId = rawHash.slice("#profilo/".length).trim();
+    try {
+      return {
+        page: "profile",
+        profileUserId: rawId ? decodeURIComponent(rawId) : null,
+      };
+    } catch {
+      return { page: "profile", profileUserId: rawId || null };
+    }
+  }
+  return {
+    page: HASH_TO_PAGE[lower] || "landing",
+    profileUserId: null,
+  };
+}
+
 function getInitialPage(): PageId {
-  const hash = window.location.hash.toLowerCase();
-  return HASH_TO_PAGE[hash] || "landing";
+  return parseRouteFromHash().page;
 }
 
 function getRankFilterForPage(page: PageId): "ALL" | RankCode {
@@ -142,6 +169,15 @@ export default function App() {
     }
   });
 
+  const [sessionProfile, setSessionProfile] = useState<HunterProfile | null>(null);
+  const [profileTargetUserId, setProfileTargetUserId] = useState<string | null>(
+    () => parseRouteFromHash().profileUserId
+  );
+  const [pendingChatPeer, setPendingChatPeer] = useState<{
+    userId: string;
+    nickname: string;
+  } | null>(null);
+
   const [isAdminActive, setIsAdminActive] = useState<boolean>(() =>
     Boolean(getStoredAdminCode())
   );
@@ -151,6 +187,23 @@ export default function App() {
   const [adminCodeDraft, setAdminCodeDraft] = useState("");
   const [adminPromptError, setAdminPromptError] = useState<string | null>(null);
   const [adminVerifying, setAdminVerifying] = useState(false);
+
+  // Sync hunter session profile on mount & across components
+  useEffect(() => {
+    let active = true;
+    void fetchCurrentSession()
+      .then((profile) => {
+        if (active) setSessionProfile(profile);
+      })
+      .catch(() => undefined);
+    const unsub = subscribeToSessionSync((next) => {
+      if (active) setSessionProfile(next);
+    });
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, []);
 
   // Persist progress
   useEffect(() => {
@@ -164,11 +217,16 @@ export default function App() {
   // Listen to browser hash navigation
   useEffect(() => {
     const onHashChange = () => {
-      const nextPage = getInitialPage();
-      setCurrentPage(nextPage);
-      if (nextPage === "armors" || nextPage === "rank-L" || nextPage === "rank-H") {
-        setArmorRankFilter(getRankFilterForPage(nextPage));
-        setExpandedRanks(getInitialExpandedRanks(nextPage));
+      const parsed = parseRouteFromHash();
+      setCurrentPage(parsed.page);
+      setProfileTargetUserId(parsed.profileUserId);
+      if (
+        parsed.page === "armors" ||
+        parsed.page === "rank-L" ||
+        parsed.page === "rank-H"
+      ) {
+        setArmorRankFilter(getRankFilterForPage(parsed.page));
+        setExpandedRanks(getInitialExpandedRanks(parsed.page));
       }
     };
     window.addEventListener("hashchange", onHashChange);
@@ -199,6 +257,9 @@ export default function App() {
 
   const navigate = useCallback((page: PageId) => {
     setCurrentPage(page);
+    if (page !== "profile") {
+      setProfileTargetUserId(null);
+    }
     setStarTier("ALL");
     if (page === "armors" || page === "rank-L" || page === "rank-H") {
       setArmorRankFilter(getRankFilterForPage(page));
@@ -209,6 +270,41 @@ export default function App() {
       window.history.pushState(null, "", targetHash);
     }
     window.scrollTo({ top: 0, behavior: "smooth" });
+  }, []);
+
+  const openProfile = useCallback(
+    (userId?: string | null) => {
+      const isSelf =
+        !userId || (sessionProfile && userId === sessionProfile.userId);
+      const nextTargetId = isSelf ? null : userId;
+      const targetHash = nextTargetId
+        ? `#profilo/${encodeURIComponent(nextTargetId)}`
+        : "#profilo";
+      setProfileTargetUserId(nextTargetId);
+      setCurrentPage("profile");
+      if (window.location.hash !== targetHash) {
+        window.history.pushState(null, "", targetHash);
+      }
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    },
+    [sessionProfile]
+  );
+
+  const openChatWithHunter = useCallback(
+    (userId: string, nickname: string) => {
+      setPendingChatPeer({ userId, nickname });
+      navigate("forum");
+    },
+    [navigate]
+  );
+
+  const handleConsumePendingChatPeer = useCallback(() => {
+    setPendingChatPeer(null);
+  }, []);
+
+  const handleLogoutAccount = useCallback(async () => {
+    await logoutHunterAccount();
+    setSessionProfile(null);
   }, []);
 
   const handleCloseAdminPrompt = useCallback(() => {
@@ -571,7 +667,8 @@ export default function App() {
         onNavigate={navigate}
         globalStats={globalStats}
         weaponStats={weaponStats}
-        onDownloadHtml={() => downloadOfflineHtml(progress, weaponProgress)}
+        sessionProfile={sessionProfile}
+        onOpenProfile={() => openProfile(null)}
         onOpenSettings={() => setSettingsModalOpen(true)}
         isAdminActive={isAdminActive}
         onExitAdmin={handleExitAdmin}
@@ -612,7 +709,21 @@ export default function App() {
         ) : currentPage === "set-builder" ? (
           <SetBuilderView onBack={() => navigate("collection")} />
         ) : currentPage === "forum" ? (
-          <ForumView isAdminActive={isAdminActive} />
+          <ForumView
+            isAdminActive={isAdminActive}
+            onOpenProfile={(userId) => openProfile(userId)}
+            pendingChatPeer={pendingChatPeer}
+            onConsumePendingChatPeer={handleConsumePendingChatPeer}
+          />
+        ) : currentPage === "profile" ? (
+          <ProfileView
+            targetUserId={profileTargetUserId}
+            currentSession={sessionProfile}
+            onBackToForum={() => navigate("forum")}
+            onOpenAccountOptions={() => setSettingsModalOpen(true)}
+            onOpenChatWithUser={openChatWithHunter}
+            onGoToLogin={() => navigate("forum")}
+          />
         ) : (
           <>
             {/* Header Principale della Gilda (coerente con ForumView) */}
@@ -833,12 +944,12 @@ export default function App() {
       )}
 
       {settingsModalOpen && (
-        <PersonalizationModal
-          progress={progress}
-          weaponProgress={weaponProgress}
-          onImportProgress={(next) => setProgress(next)}
-          onResetProgress={() => setProgress({})}
-          onReplayIntro={() => setIntroModalOpen(true)}
+        <AccountOptionsModal
+          sessionProfile={sessionProfile}
+          onProfileUpdated={(next) => setSessionProfile(next)}
+          onLogout={handleLogoutAccount}
+          onOpenOwnProfile={() => openProfile(null)}
+          onGoToForumAuth={() => navigate("forum")}
           onClose={() => setSettingsModalOpen(false)}
         />
       )}

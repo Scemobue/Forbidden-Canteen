@@ -1,5 +1,6 @@
-import { FileCode2, MessageSquare, ShieldAlert, SlidersHorizontal } from "lucide-react";
-import type { PageId } from "../types";
+import { MessageSquare, ShieldAlert, SlidersHorizontal, User } from "lucide-react";
+import type { HunterProfile, PageId } from "../types";
+import { sanitizeSafeImageSrc } from "../services/forumService";
 import { WildsEmblem } from "./Icons";
 import { NavbarPWAInstallButton } from "./PWAInstallControl";
 
@@ -20,7 +21,8 @@ interface NavbarProps {
     totalTrees: number;
     pct: number;
   };
-  onDownloadHtml: () => void;
+  sessionProfile: HunterProfile | null;
+  onOpenProfile: () => void;
   onOpenSettings: () => void;
   isAdminActive?: boolean;
   onExitAdmin?: () => void;
@@ -31,7 +33,8 @@ export function Navbar({
   onNavigate,
   globalStats,
   weaponStats,
-  onDownloadHtml,
+  sessionProfile,
+  onOpenProfile,
   onOpenSettings,
   isAdminActive = false,
   onExitAdmin,
@@ -58,6 +61,8 @@ export function Navbar({
           total: globalStats.totalPieces,
           pct: globalStats.pct,
         };
+
+  const safeSessionAvatar = sanitizeSafeImageSrc(sessionProfile?.avatarUrl);
 
   return (
     <header className="sticky top-0 z-40 border-b border-[var(--accent-ochre)]/45 bg-[var(--bg-counter)]/95 text-[var(--ink-on-dark)] backdrop-blur-md">
@@ -116,7 +121,7 @@ export function Navbar({
           })}
         </nav>
 
-        {/* Progress + Utilities */}
+        {/* Progress + Account Utilities */}
         <div className="flex items-center gap-2 ml-auto lg:ml-0">
           {isAdminActive && onExitAdmin && (
             <button
@@ -143,15 +148,36 @@ export function Navbar({
 
           <NavbarPWAInstallButton />
 
-          <button
-            type="button"
-            onClick={onDownloadHtml}
-            title="Scarica copia HTML offline"
-            className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] bg-[var(--bg-paper-elevated)] hover:bg-[var(--bg-paper-alt)] text-xs font-semibold text-[var(--ink-on-dark)] transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <FileCode2 className="w-3.5 h-3.5 text-[var(--accent-ochre)]" strokeWidth={2.2} />
-            <span>HTML</span>
-          </button>
+          {sessionProfile && (
+            <button
+              type="button"
+              onClick={onOpenProfile}
+              title={`Apri il tuo profilo (${sessionProfile.nickname})`}
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-[2px] text-xs font-semibold transition-colors cursor-pointer whitespace-nowrap max-w-[160px] ${
+                currentPage === "profile"
+                  ? "bg-[var(--accent-ochre)] text-[#12100d] font-bold"
+                  : "bg-[var(--bg-paper-elevated)] hover:bg-[var(--bg-paper-alt)] text-[var(--ink-on-dark)]"
+              }`}
+            >
+              {safeSessionAvatar ? (
+                <img
+                  src={safeSessionAvatar}
+                  alt={sessionProfile.nickname}
+                  className="w-4 h-4 rounded-[2px] object-cover shrink-0"
+                />
+              ) : (
+                <User
+                  className={`w-3.5 h-3.5 shrink-0 ${
+                    currentPage === "profile"
+                      ? "text-[#12100d]"
+                      : "text-[var(--accent-ochre)]"
+                  }`}
+                  strokeWidth={2.2}
+                />
+              )}
+              <span className="truncate">{sessionProfile.nickname}</span>
+            </button>
+          )}
 
           <button
             type="button"

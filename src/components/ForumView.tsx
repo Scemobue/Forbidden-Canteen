@@ -63,12 +63,14 @@ import {
   logoutHunterAccount,
   makePrivateChatId,
   registerHunterAccount,
+  sanitizeSafeImageSrc,
   sendPrivateMessage,
   subscribeToComments,
   subscribeToKnownHunters,
   subscribeToMyPrivateChats,
   subscribeToPosts,
   subscribeToPrivateMessages,
+  subscribeToSessionSync,
   syncBannedEntriesFromFirestore,
   togglePinPostAsAdmin,
   unbanUserAsAdmin,
@@ -129,14 +131,31 @@ function categoryBadgeStyle(category: ForumCategory): string {
 
 function HunterAvatar({
   nickname,
+  avatarUrl,
   isMine = false,
   size = "md",
 }: {
   nickname: string;
+  avatarUrl?: string;
   isMine?: boolean;
   size?: "sm" | "md";
 }) {
   const dim = size === "sm" ? "w-6 h-6 text-[10px]" : "w-8 h-8 text-xs";
+  const safeAvatar = sanitizeSafeImageSrc(avatarUrl);
+  if (safeAvatar) {
+    return (
+      <img
+        src={safeAvatar}
+        alt=""
+        aria-hidden="true"
+        className={`${dim} rounded-[4px] object-cover shrink-0 select-none ring-1 ${
+          isMine
+            ? "ring-[var(--accent-ochre)]/60 bg-[var(--bg-ink-well)]"
+            : "ring-white/10 bg-[var(--bg-ink-well)]"
+        }`}
+      />
+    );
+  }
   return (
     <div
       aria-hidden="true"
@@ -195,6 +214,7 @@ function PostCommentThread({
   onUnbanUser,
   onAdminDeleteComment,
   onOpenChatWithUser,
+  onOpenProfile,
   onError,
 }: {
   post: ForumPost;
@@ -206,6 +226,7 @@ function PostCommentThread({
   onUnbanUser: (userId: string) => void;
   onAdminDeleteComment: (postId: string, commentId: string) => void;
   onOpenChatWithUser: (userId: string, nickname: string) => void;
+  onOpenProfile?: (userId: string) => void;
   onError: (msg: string) => void;
 }) {
   const [comments, setComments] = useState<ForumComment[]>([]);
@@ -258,26 +279,43 @@ function PostCommentThread({
                   <div className="flex flex-wrap items-center gap-1.5 min-w-0">
                     <HunterAvatar
                       nickname={comment.authorNickname}
+                      avatarUrl={comment.authorAvatarUrl}
                       isMine={isMine}
                       size="sm"
                     />
-                    {isMine ? (
-                      <span className="font-bold text-[var(--accent-ochre)] truncate">
-                        {comment.authorNickname} (Tu)
-                      </span>
-                    ) : (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onOpenProfile
+                          ? onOpenProfile(comment.authorId)
+                          : !isMine &&
+                            onOpenChatWithUser(comment.authorId, comment.authorNickname)
+                      }
+                      title={
+                        onOpenProfile
+                          ? `Vedi profilo di ${comment.authorNickname}`
+                          : `Apri chat privata con ${comment.authorNickname}`
+                      }
+                      className={`inline-flex items-center gap-1 font-bold transition-colors cursor-pointer truncate ${
+                        isMine
+                          ? "text-[var(--accent-ochre)] hover:underline"
+                          : "text-[var(--ink-primary)] hover:text-[var(--accent-ochre)] underline decoration-white/25 underline-offset-2"
+                      }`}
+                    >
+                      <span>{comment.authorNickname}</span>
+                      {isMine && <span>(Tu)</span>}
+                    </button>
+                    {!isMine && (
                       <button
                         type="button"
                         onClick={() =>
                           onOpenChatWithUser(comment.authorId, comment.authorNickname)
                         }
-                        title={`Apri chat privata con ${comment.authorNickname}`}
-                        className="inline-flex items-center gap-1 font-bold text-[var(--ink-primary)] hover:text-[var(--accent-ochre)] transition-colors cursor-pointer truncate"
+                        title={`Scrivi in privato a ${comment.authorNickname}`}
+                        aria-label={`Scrivi in privato a ${comment.authorNickname}`}
+                        className="text-[var(--accent-ochre)] hover:opacity-80 cursor-pointer shrink-0"
                       >
-                        <span className="underline decoration-white/25 underline-offset-2">
-                          {comment.authorNickname}
-                        </span>
-                        <MessageCircle className="w-3 h-3 shrink-0 text-[var(--accent-ochre)]" strokeWidth={2.2} />
+                        <MessageCircle className="w-3 h-3" strokeWidth={2.2} />
                       </button>
                     )}
 
@@ -364,7 +402,17 @@ function PostCommentThread({
   );
 }
 
-export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }) {
+export function ForumView({
+  isAdminActive = false,
+  onOpenProfile,
+  pendingChatPeer = null,
+  onConsumePendingChatPeer,
+}: {
+  isAdminActive?: boolean;
+  onOpenProfile?: (userId: string) => void;
+  pendingChatPeer?: { userId: string; nickname: string } | null;
+  onConsumePendingChatPeer?: () => void;
+}) {
   const [profile, setProfile] = useState<HunterProfile | null>(null);
   const [sessionLoading, setSessionLoading] = useState(true);
 
@@ -419,7 +467,7 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
 
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
 
-  // Check existing server session on mount
+  // Check existing server session on mount and keep in sync with Opzioni / App
   useEffect(() => {
     let active = true;
     void fetchCurrentSession()
@@ -429,8 +477,12 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
       .finally(() => {
         if (active) setSessionLoading(false);
       });
+    const unsubSync = subscribeToSessionSync((next) => {
+      if (active) setProfile(next);
+    });
     return () => {
       active = false;
+      unsubSync();
     };
   }, []);
 
@@ -558,6 +610,16 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
     }
   }, [chatMessages.length, activeChatId]);
 
+  // Open pending DM peer requested from ProfileView
+  useEffect(() => {
+    if (!profile || !pendingChatPeer) return;
+    if (pendingChatPeer.userId !== profile.userId) {
+      setActivePeer(pendingChatPeer);
+      setMobilePane("chat");
+    }
+    onConsumePendingChatPeer?.();
+  }, [profile, pendingChatPeer, onConsumePendingChatPeer]);
+
   const categoryCounts = useMemo(() => {
     const counts: Record<"Tutte" | ForumCategory, number> = {
       Tutte: posts.length,
@@ -592,6 +654,22 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
       (profile.isBanned || currentUserBanned || bannedUserSet.has(profile.userId))
   );
 
+  const hunterAvatarMap = useMemo(() => {
+    const map = new Map<string, string>();
+    for (const h of hunters) {
+      if (h.avatarUrl) map.set(h.userId, h.avatarUrl);
+    }
+    for (const p of posts) {
+      if (p.authorAvatarUrl && !map.has(p.authorId)) {
+        map.set(p.authorId, p.authorAvatarUrl);
+      }
+    }
+    if (profile?.avatarUrl) {
+      map.set(profile.userId, profile.avatarUrl);
+    }
+    return map;
+  }, [hunters, posts, profile]);
+
   const otherHunters = useMemo(() => {
     if (!profile) return [];
     const map = new Map<string, KnownHunter>();
@@ -604,6 +682,7 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
           userId: p.authorId,
           nickname: p.authorNickname,
           createdAt: p.createdAt,
+          avatarUrl: p.authorAvatarUrl,
         });
       }
     }
@@ -1135,22 +1214,35 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
 
           {/* Tesserino Account Autenticato */}
           <div className="flex flex-wrap items-center gap-2.5 rounded-[4px] mh-recessed-well px-3 py-2">
-            <HunterAvatar nickname={profile.nickname} isMine />
+            <HunterAvatar
+              nickname={profile.nickname}
+              avatarUrl={profile.avatarUrl}
+              isMine
+            />
             <div className="min-w-0 pr-1">
               <div className="text-[10px] font-mono uppercase tracking-[0.14em] text-[var(--ink-muted)] flex items-center gap-1">
                 <UserCheck className="w-3 h-3 text-[var(--accent-pine-strong)]" strokeWidth={2.2} />
                 <span>Identità Verificata</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="text-sm font-bold text-[var(--ink-primary)] truncate">
+                <button
+                  type="button"
+                  onClick={() => onOpenProfile?.(profile.userId)}
+                  title="Apri la tua pagina profilo"
+                  className="text-sm font-bold text-[var(--ink-primary)] hover:text-[var(--accent-ochre)] hover:underline underline-offset-4 truncate cursor-pointer transition-colors"
+                >
                   {profile.nickname}
-                </span>
+                </button>
                 <span
-                  title="Nickname univoco protetto da password"
+                  title={
+                    profile.isPrivate
+                      ? "Profilo Privato"
+                      : "Nickname univoco protetto da password"
+                  }
                   className="inline-flex items-center gap-0.5 text-[10px] font-mono text-[var(--accent-ochre)]"
                 >
                   <Lock className="w-3 h-3" strokeWidth={2.2} />
-                  <span>Protetto</span>
+                  <span>{profile.isPrivate ? "Privato" : "Protetto"}</span>
                 </span>
               </div>
             </div>
@@ -1438,31 +1530,35 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
 
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <HunterAvatar nickname={post.authorNickname} isMine={isMine} />
+                        <HunterAvatar
+                          nickname={post.authorNickname}
+                          avatarUrl={post.authorAvatarUrl}
+                          isMine={isMine}
+                        />
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            {isMine ? (
-                              <span className="text-sm font-bold text-[var(--accent-ochre)] truncate">
-                                {post.authorNickname}{" "}
-                                <span className="text-[10px] px-1.5 py-0.5 rounded-[2px] bg-[var(--bg-ink-well)] text-[var(--accent-ochre)] font-bold">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                onOpenProfile
+                                  ? onOpenProfile(post.authorId)
+                                  : !isMine &&
+                                    handleOpenChatWithUser(post.authorId, post.authorNickname)
+                              }
+                              title={`Vedi profilo di ${post.authorNickname}`}
+                              className={`inline-flex items-center gap-1.5 text-sm font-bold transition-colors cursor-pointer truncate ${
+                                isMine
+                                  ? "text-[var(--accent-ochre)] hover:underline underline-offset-4"
+                                  : "text-[var(--ink-primary)] hover:text-[var(--accent-ochre)] underline decoration-white/25 underline-offset-4"
+                              }`}
+                            >
+                              <span>{post.authorNickname}</span>
+                              {isMine && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-[2px] bg-[var(--bg-ink-well)] text-[var(--accent-ochre)] font-bold no-underline">
                                   Tu
                                 </span>
-                              </span>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  handleOpenChatWithUser(post.authorId, post.authorNickname)
-                                }
-                                title={`Apri chat privata con ${post.authorNickname}`}
-                                className="inline-flex items-center gap-1.5 text-sm font-bold text-[var(--ink-primary)] hover:text-[var(--accent-ochre)] transition-colors cursor-pointer truncate"
-                              >
-                                <span className="underline decoration-white/25 underline-offset-4">
-                                  {post.authorNickname}
-                                </span>
-                                <MessageCircle className="w-3.5 h-3.5 text-[var(--accent-ochre)] shrink-0" strokeWidth={2.2} />
-                              </button>
-                            )}
+                              )}
+                            </button>
 
                             {showAdminBadge && <AdminBadge />}
 
@@ -1612,6 +1708,7 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
                           void handleAdminDeleteComment(pid, cid)
                         }
                         onOpenChatWithUser={handleOpenChatWithUser}
+                        onOpenProfile={onOpenProfile}
                         onError={setErrorBanner}
                       />
                     )}
@@ -1641,11 +1738,20 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
                   >
                     <ArrowLeft className="w-4 h-4" strokeWidth={2.2} />
                   </button>
-                  <HunterAvatar nickname={activePeer.nickname} size="sm" />
+                  <HunterAvatar
+                    nickname={activePeer.nickname}
+                    avatarUrl={hunterAvatarMap.get(activePeer.userId)}
+                    size="sm"
+                  />
                   <div className="min-w-0">
-                    <div className="font-editorial text-sm font-bold text-[var(--ink-primary)] truncate">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile?.(activePeer.userId)}
+                      title={`Vedi profilo di ${activePeer.nickname}`}
+                      className="font-editorial text-sm font-bold text-[var(--ink-primary)] hover:text-[var(--accent-ochre)] hover:underline underline-offset-4 truncate cursor-pointer text-left transition-colors"
+                    >
                       {activePeer.nickname}
-                    </div>
+                    </button>
                   </div>
                 </div>
               ) : (
@@ -1807,7 +1913,11 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
                               onClick={() => handleOpenChatWithUser(peerId, peerName)}
                               className="w-full text-left rounded-[2px] bg-[var(--bg-ink-well)] hover:bg-[var(--bg-paper-elevated)] px-3 py-2 transition cursor-pointer flex items-center gap-2.5 shadow-[var(--inset-well-shadow)]"
                             >
-                              <HunterAvatar nickname={peerName} size="sm" />
+                              <HunterAvatar
+                                nickname={peerName}
+                                avatarUrl={hunterAvatarMap.get(peerId)}
+                                size="sm"
+                              />
                               <div className="flex-1 min-w-0 space-y-0.5">
                                 <div className="flex items-center justify-between gap-2">
                                   <span className="text-xs font-bold text-[var(--ink-primary)] truncate">
@@ -1865,14 +1975,28 @@ export function ForumView({ isAdminActive = false }: { isAdminActive?: boolean }
                                 <button
                                   type="button"
                                   onClick={() =>
-                                    handleOpenChatWithUser(h.userId, h.nickname)
+                                    onOpenProfile
+                                      ? onOpenProfile(h.userId)
+                                      : handleOpenChatWithUser(h.userId, h.nickname)
                                   }
-                                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                                  title={`Vedi profilo di ${h.nickname}`}
+                                  className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer group"
                                 >
-                                  <HunterAvatar nickname={h.nickname} size="sm" />
-                                  <span className="text-xs font-bold text-[var(--ink-primary)] truncate">
+                                  <HunterAvatar
+                                    nickname={h.nickname}
+                                    avatarUrl={h.avatarUrl}
+                                    size="sm"
+                                  />
+                                  <span className="text-xs font-bold text-[var(--ink-primary)] group-hover:text-[var(--accent-ochre)] group-hover:underline underline-offset-2 truncate transition-colors">
                                     {h.nickname}
                                   </span>
+                                  {h.isPrivate && (
+                                    <Lock
+                                      aria-label="Profilo privato"
+                                      className="w-3 h-3 text-[var(--ink-muted)] shrink-0"
+                                      strokeWidth={2.2}
+                                    />
+                                  )}
                                   {isAdminActive && isBanned && (
                                     <span className="px-1.5 py-0.5 rounded-[2px] bg-red-950/80 text-[10px] font-mono font-bold text-red-300 shrink-0">
                                       BANNATO

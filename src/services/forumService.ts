@@ -6,6 +6,7 @@ import type {
   KnownHunter,
   PrivateChatMessage,
   PrivateChatThread,
+  PublicHunterProfileResponse,
 } from "../types";
 import {
   auth,
@@ -13,6 +14,8 @@ import {
   signInAdminGooglePopup,
   unbanUserInFirestore,
 } from "../firebaseConfig";
+
+export const PROFILE_BIO_MAX_CHARS = 300;
 
 export const ADMIN_CODE_STORAGE_KEY = "mhwilds_admin_code";
 
@@ -31,6 +34,7 @@ export const FORUM_CATEGORIES: ForumCategory[] = [
 ];
 
 const LOCAL_SYNC_EVENT = "mhwilds-forum-sync";
+const SESSION_SYNC_EVENT = "mhwilds-session-sync";
 const POLL_INTERVAL_MS = 4500;
 
 // Held strictly in JS memory (never written to localStorage/sessionStorage)
@@ -43,6 +47,27 @@ function emitForumSync(): void {
   } catch {
     // ignore
   }
+}
+
+export function emitSessionSync(profile: HunterProfile | null): void {
+  try {
+    window.dispatchEvent(
+      new CustomEvent<HunterProfile | null>(SESSION_SYNC_EVENT, { detail: profile })
+    );
+  } catch {
+    // ignore
+  }
+}
+
+export function subscribeToSessionSync(
+  listener: (profile: HunterProfile | null) => void
+): () => void {
+  const handler = (e: Event) => {
+    const custom = e as CustomEvent<HunterProfile | null>;
+    listener(custom.detail ?? null);
+  };
+  window.addEventListener(SESSION_SYNC_EVENT, handler);
+  return () => window.removeEventListener(SESSION_SYNC_EVENT, handler);
 }
 
 export function getStoredAdminCode(): string | null {
@@ -139,7 +164,7 @@ export function validatePassword(raw: string): {
 async function apiRequest<T>(
   path: string,
   options: {
-    method?: "GET" | "POST" | "DELETE";
+    method?: "GET" | "POST" | "PUT" | "DELETE";
     body?: unknown;
   } = {}
 ): Promise<T> {
@@ -195,6 +220,23 @@ async function apiRequest<T>(
   return data as T;
 }
 
+export function sanitizeSafeImageSrc(raw: unknown): string | undefined {
+  if (typeof raw !== "string") return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  if (
+    trimmed.startsWith("/assets/") &&
+    !trimmed.includes("..") &&
+    /^\/assets\/[a-zA-Z0-9_\-\/.]+\.(png|jpe?g|webp)$/i.test(trimmed)
+  ) {
+    return trimmed;
+  }
+  if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+    return trimmed;
+  }
+  return undefined;
+}
+
 function normalizeProfile(raw: unknown): HunterProfile | null {
   if (!raw || typeof raw !== "object") return null;
   const p = raw as Partial<HunterProfile>;
@@ -212,6 +254,13 @@ function normalizeProfile(raw: unknown): HunterProfile | null {
     createdAt: typeof p.createdAt === "number" ? p.createdAt : Date.now(),
     locked: true,
     isBanned: Boolean(p.isBanned),
+    bio:
+      typeof p.bio === "string"
+        ? stripUnsafeChars(p.bio).slice(0, PROFILE_BIO_MAX_CHARS)
+        : "",
+    avatarUrl: sanitizeSafeImageSrc(p.avatarUrl),
+    bannerUrl: sanitizeSafeImageSrc(p.bannerUrl),
+    isPrivate: Boolean(p.isPrivate),
   };
 }
 
@@ -229,6 +278,7 @@ function normalizePost(raw: unknown): ForumPost | null {
       typeof p.authorNickname === "string"
         ? stripUnsafeChars(p.authorNickname)
         : "Cacciatore",
+    authorAvatarUrl: sanitizeSafeImageSrc(p.authorAvatarUrl),
     category,
     content: stripUnsafeChars(p.content).slice(0, FORUM_POST_MAX_CHARS),
     createdAt: typeof p.createdAt === "number" ? p.createdAt : Date.now(),
@@ -254,6 +304,7 @@ function normalizeComment(raw: unknown): ForumComment | null {
       typeof c.authorNickname === "string"
         ? stripUnsafeChars(c.authorNickname)
         : "Cacciatore",
+    authorAvatarUrl: sanitizeSafeImageSrc(c.authorAvatarUrl),
     content: stripUnsafeChars(c.content).slice(0, FORUM_POST_MAX_CHARS),
     createdAt: typeof c.createdAt === "number" ? c.createdAt : Date.now(),
     isAdmin: Boolean(c.isAdmin),
@@ -324,6 +375,7 @@ export async function registerHunterAccount(
     throw new Error("Risposta registrazione non valida.");
   }
   emitForumSync();
+  emitSessionSync(profile);
   return profile;
 }
 
@@ -357,6 +409,7 @@ export async function loginHunterAccount(
     throw new Error("Risposta accesso non valida.");
   }
   emitForumSync();
+  emitSessionSync(profile);
   return profile;
 }
 
@@ -365,7 +418,84 @@ export async function logoutHunterAccount(): Promise<void> {
     await apiRequest<{ ok: boolean }>("/api/auth/logout", { method: "POST" });
   } finally {
     memorySessionToken = null;
+    emitSessionSync(null);
   }
+}
+
+export async function updateMyProfile(patch: {
+  bio?: string;
+  avatarUrl?: string | null;
+  bannerUrl?: string | null;
+  isPrivate?: boolean;
+}): Promise<HunterProfile> {
+  const payload: Record<string, unknown> = {};
+  if (patch.bio !== undefined) {
+    payload.bio = stripUnsafeChars(patch.bio).slice(0, PROFILE_BIO_MAX_CHARS);
+  }
+  if (patch.avatarUrl !== undefined) {
+    payload.avatarUrl = patch.avatarUrl ? sanitizeSafeImageSrc(patch.avatarUrl) ?? null : null;
+  }
+  if (patch.bannerUrl !== undefined) {
+    payload.bannerUrl = patch.bannerUrl ? sanitizeSafeImageSrc(patch.bannerUrl) ?? null : null;
+  }
+  if (patch.isPrivate !== undefined) {
+    payload.isPrivate = Boolean(patch.isPrivate);
+  }
+
+  const res = await apiRequest<{ profile: unknown }>("/api/auth/profile", {
+    method: "PUT",
+    body: payload,
+  });
+  const profile = normalizeProfile(res.profile);
+  if (!profile) {
+    throw new Error("Risposta aggiornamento profilo non valida.");
+  }
+  emitForumSync();
+  emitSessionSync(profile);
+  return profile;
+}
+
+export async function fetchHunterProfile(
+  userId: string
+): Promise<PublicHunterProfileResponse> {
+  const res = await apiRequest<{
+    canView?: boolean;
+    isPrivate?: boolean;
+    isSelf?: boolean;
+    profile?: Record<string, unknown>;
+    posts?: unknown[];
+  }>(`/api/hunters/${encodeURIComponent(userId)}/profile`);
+
+  const rawProfile = res.profile || {};
+  const canView = Boolean(res.canView);
+  return {
+    canView,
+    isPrivate: Boolean(res.isPrivate),
+    isSelf: Boolean(res.isSelf),
+    profile: {
+      userId: typeof rawProfile.userId === "string" ? rawProfile.userId : userId,
+      nickname:
+        typeof rawProfile.nickname === "string"
+          ? stripUnsafeChars(rawProfile.nickname)
+          : "Cacciatore",
+      createdAt:
+        canView && typeof rawProfile.createdAt === "number"
+          ? rawProfile.createdAt
+          : undefined,
+      bio:
+        canView && typeof rawProfile.bio === "string"
+          ? stripUnsafeChars(rawProfile.bio).slice(0, PROFILE_BIO_MAX_CHARS)
+          : undefined,
+      avatarUrl: canView ? sanitizeSafeImageSrc(rawProfile.avatarUrl) : undefined,
+      bannerUrl: canView ? sanitizeSafeImageSrc(rawProfile.bannerUrl) : undefined,
+      isPrivate: Boolean(rawProfile.isPrivate ?? res.isPrivate),
+      isBanned: Boolean(rawProfile.isBanned),
+    },
+    posts:
+      canView && Array.isArray(res.posts)
+        ? res.posts.map(normalizePost).filter((p): p is ForumPost => p !== null)
+        : [],
+  };
 }
 
 // ============================================================================
@@ -684,6 +814,9 @@ export function subscribeToKnownHunters(
             userId: h.userId,
             nickname: stripUnsafeChars(h.nickname),
             createdAt: typeof h.createdAt === "number" ? h.createdAt : Date.now(),
+            isBanned: Boolean(h.isBanned),
+            isPrivate: Boolean(h.isPrivate),
+            avatarUrl: sanitizeSafeImageSrc(h.avatarUrl),
           }))
       : [];
     onData(list);

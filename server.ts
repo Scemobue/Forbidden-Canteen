@@ -38,6 +38,10 @@ interface StoredUser {
   passwordHash: string; // scrypt "salt:hash"
   createdAt: number;
   isSeedAccount?: boolean;
+  bio?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  isPrivate?: boolean;
 }
 
 interface StoredPost {
@@ -419,10 +423,38 @@ function withStoreLock<T>(fn: () => Promise<T>): Promise<T> {
 async function createSeedStore(): Promise<StoreData> {
   const now = Date.now();
   const seedSpecs = [
-    { userId: "seed_kurogane_gs", nickname: "Kurogane_GS", offsetMs: 3600_000 * 14 },
-    { userId: "seed_lyra_bow", nickname: "Lyra_Arco", offsetMs: 3600_000 * 11 },
-    { userId: "seed_fabbro_avis", nickname: "Fabbro_Avis", offsetMs: 3600_000 * 8 },
-    { userId: "seed_nata_wyveria", nickname: "Nata_Wyveria", offsetMs: 3600_000 * 5 },
+    {
+      userId: "seed_kurogane_gs",
+      nickname: "Kurogane_GS",
+      offsetMs: 3600_000 * 14,
+      bio: "Main Spadone e Martello. Sempre alla ricerca di build aggressive con Gore Magala e Arkveld nelle Terre Proibite.",
+      avatarUrl: "/assets/monsters/Gore_Magala.webp",
+      bannerUrl: "/assets/aistudio/wilds_high_rank_04222627.webp",
+    },
+    {
+      userId: "seed_lyra_bow",
+      nickname: "Lyra_Arco",
+      offsetMs: 3600_000 * 11,
+      bio: "Arciere Tuono & Drago. Disponibile ogni sera per cacce temprate e farm di gemme nelle Piane Ventose.",
+      avatarUrl: "/assets/monsters/Rey_Dau.webp",
+      bannerUrl: "/assets/aistudio/wilds_low_rank_a6632325.jpeg",
+    },
+    {
+      userId: "seed_fabbro_avis",
+      nickname: "Fabbro_Avis",
+      offsetMs: 3600_000 * 8,
+      bio: "Mastro Forgiatore dell'Avamposto Avis. Catalogo ogni pezzo armatura e ottimizzazione abilità della Gilda.",
+      avatarUrl: "/assets/wilds_emblem_transparent.webp",
+      bannerUrl: "/assets/aistudio/wilds_Landing_boxtext_4063e9d1.jpeg",
+    },
+    {
+      userId: "seed_nata_wyveria",
+      nickname: "Nata_Wyveria",
+      offsetMs: 3600_000 * 5,
+      bio: "Studioso della lore di Wyveria, dei Guardiani e dei misteri legati al Drago Torch.",
+      avatarUrl: "/assets/monsters/Arkveld.webp",
+      bannerUrl: "/assets/aistudio/MHWilds-Gogmazios_Key_Art_001_bf5437aa.webp",
+    },
   ];
 
   const users: Record<string, StoredUser> = {};
@@ -439,6 +471,10 @@ async function createSeedStore(): Promise<StoreData> {
       passwordHash: hash,
       createdAt: now - spec.offsetMs,
       isSeedAccount: true,
+      bio: spec.bio,
+      avatarUrl: spec.avatarUrl,
+      bannerUrl: spec.bannerUrl,
+      isPrivate: false,
     };
     nickIndex[lower] = spec.userId;
   }
@@ -553,6 +589,39 @@ async function getStore(): Promise<StoreData> {
         messagesByChat: parsed.messagesByChat || {},
         bannedUsers: parsed.bannedUsers || {},
       };
+      const seedDefaults: Record<
+        string,
+        { bio: string; avatarUrl: string; bannerUrl: string }
+      > = {
+        seed_kurogane_gs: {
+          bio: "Main Spadone e Martello. Sempre alla ricerca di build aggressive con Gore Magala e Arkveld nelle Terre Proibite.",
+          avatarUrl: "/assets/monsters/Gore_Magala.webp",
+          bannerUrl: "/assets/aistudio/wilds_high_rank_04222627.webp",
+        },
+        seed_lyra_bow: {
+          bio: "Arciere Tuono & Drago. Disponibile ogni sera per cacce temprate e farm di gemme nelle Piane Ventose.",
+          avatarUrl: "/assets/monsters/Rey_Dau.webp",
+          bannerUrl: "/assets/aistudio/wilds_low_rank_a6632325.jpeg",
+        },
+        seed_fabbro_avis: {
+          bio: "Mastro Forgiatore dell'Avamposto Avis. Catalogo ogni pezzo armatura e ottimizzazione abilità della Gilda.",
+          avatarUrl: "/assets/wilds_emblem_transparent.webp",
+          bannerUrl: "/assets/aistudio/wilds_Landing_boxtext_4063e9d1.jpeg",
+        },
+        seed_nata_wyveria: {
+          bio: "Studioso della lore di Wyveria, dei Guardiani e dei misteri legati al Drago Torch.",
+          avatarUrl: "/assets/monsters/Arkveld.webp",
+          bannerUrl: "/assets/aistudio/MHWilds-Gogmazios_Key_Art_001_bf5437aa.webp",
+        },
+      };
+      for (const [uid, def] of Object.entries(seedDefaults)) {
+        const u = storeCache.users[uid];
+        if (u && u.isSeedAccount) {
+          if (!u.bio) u.bio = def.bio;
+          if (!u.avatarUrl) u.avatarUrl = def.avatarUrl;
+          if (!u.bannerUrl) u.bannerUrl = def.bannerUrl;
+        }
+      }
       return storeCache;
     }
   } catch {
@@ -748,6 +817,67 @@ async function getAuthenticatedUser(req: Request): Promise<StoredUser | null> {
   return store.users[payload.uid] || null;
 }
 
+const PROFILE_BIO_MAX_CHARS = 300;
+const AVATAR_DATA_URL_MAX_CHARS = 140_000;
+const BANNER_DATA_URL_MAX_CHARS = 360_000;
+
+function validateProfileImageUrl(
+  raw: unknown,
+  maxDataChars: number,
+  allowAssetPaths = true
+): { valid: boolean; value?: string; error?: string } {
+  if (raw === null || raw === undefined || raw === "") {
+    return { valid: true, value: undefined };
+  }
+  if (typeof raw !== "string") {
+    return { valid: false, error: "Formato immagine non valido." };
+  }
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { valid: true, value: undefined };
+  }
+  if (trimmed.startsWith("/assets/")) {
+    if (!allowAssetPaths) {
+      return {
+        valid: false,
+        error: "Il banner profilo può essere caricato solo dal dispositivo.",
+      };
+    }
+    if (
+      !trimmed.includes("..") &&
+      /^\/assets\/[a-zA-Z0-9_\-\/.]+\.(png|jpe?g|webp)$/i.test(trimmed)
+    ) {
+      return { valid: true, value: trimmed };
+    }
+    return { valid: false, error: "Percorso immagine predefinita non valido." };
+  }
+  if (trimmed.startsWith("data:image/")) {
+    if (trimmed.length > maxDataChars) {
+      return {
+        valid: false,
+        error: "Immagine troppo pesante. Riduci o seleziona un file più leggero.",
+      };
+    }
+    if (/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(trimmed)) {
+      return { valid: true, value: trimmed };
+    }
+    return {
+      valid: false,
+      error: "Formato immagine non supportato (ammessi solo PNG, JPG e WEBP).",
+    };
+  }
+  return { valid: false, error: "Sorgente immagine non consentita." };
+}
+
+function getVisibleAvatarUrl(
+  target: StoredUser | undefined,
+  viewerId: string
+): string | undefined {
+  if (!target || !target.avatarUrl) return undefined;
+  if (target.isPrivate && target.userId !== viewerId) return undefined;
+  return target.avatarUrl;
+}
+
 function toPublicProfile(user: StoredUser, isBanned = false) {
   return {
     userId: user.userId,
@@ -755,6 +885,10 @@ function toPublicProfile(user: StoredUser, isBanned = false) {
     createdAt: user.createdAt,
     locked: true as const,
     isBanned,
+    bio: user.bio || "",
+    avatarUrl: user.avatarUrl || undefined,
+    bannerUrl: user.bannerUrl || undefined,
+    isPrivate: Boolean(user.isPrivate),
   };
 }
 
@@ -779,6 +913,7 @@ async function startServer() {
     next();
   });
 
+  app.use("/api/auth/profile", express.json({ limit: "640kb" }));
   app.use("/api", express.json({ limit: "32kb" }));
   app.use("/api", verifyCsrf);
 
@@ -964,6 +1099,98 @@ async function startServer() {
     res.json({ ok: true });
   });
 
+  // 5b. Update authenticated hunter profile (avatar, banner, bio, privacy)
+  app.put("/api/auth/profile", async (req, res) => {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({ error: "Sessione non valida. Effettua l'accesso." });
+      return;
+    }
+
+    const rl = checkRateLimit(`profile:${user.userId}`, 20, 60_000);
+    if (!rl.allowed) {
+      res.status(429).json({
+        error: `Troppi aggiornamenti rapidi. Riprova tra ${rl.retryAfterSec} secondi.`,
+      });
+      return;
+    }
+
+    const body = (req.body && typeof req.body === "object" ? req.body : {}) as Record<string, unknown>;
+
+    let nextBio = user.bio || "";
+    if ("bio" in body) {
+      if (typeof body.bio !== "string") {
+        res.status(400).json({ error: "Bio non valida." });
+        return;
+      }
+      const rawBio = stripUnsafeChars(body.bio).trim();
+      if (rawBio.length > PROFILE_BIO_MAX_CHARS) {
+        res.status(400).json({
+          error: `La bio può contenere al massimo ${PROFILE_BIO_MAX_CHARS} caratteri.`,
+        });
+        return;
+      }
+      nextBio = sanitizePostContent(rawBio, PROFILE_BIO_MAX_CHARS);
+    }
+
+    let nextAvatar = user.avatarUrl;
+    if ("avatarUrl" in body) {
+      const check = validateProfileImageUrl(body.avatarUrl, AVATAR_DATA_URL_MAX_CHARS);
+      if (!check.valid) {
+        res.status(400).json({ error: check.error || "Foto profilo non valida." });
+        return;
+      }
+      nextAvatar = check.value;
+    }
+
+    let nextBanner = user.bannerUrl;
+    if ("bannerUrl" in body) {
+      const check = validateProfileImageUrl(
+        body.bannerUrl,
+        BANNER_DATA_URL_MAX_CHARS,
+        false
+      );
+      if (!check.valid) {
+        res.status(400).json({ error: check.error || "Banner profilo non valido." });
+        return;
+      }
+      nextBanner = check.value;
+    }
+
+    let nextPrivate = Boolean(user.isPrivate);
+    if ("isPrivate" in body) {
+      if (typeof body.isPrivate !== "boolean") {
+        res.status(400).json({ error: "Impostazione privacy non valida." });
+        return;
+      }
+      nextPrivate = body.isPrivate;
+    }
+
+    const updated = await withStoreLock(async () => {
+      const store = await getStore();
+      const target = store.users[user.userId];
+      if (!target) return null;
+      target.bio = nextBio;
+      if (nextAvatar) target.avatarUrl = nextAvatar;
+      else delete target.avatarUrl;
+      if (nextBanner) target.bannerUrl = nextBanner;
+      else delete target.bannerUrl;
+      target.isPrivate = nextPrivate;
+      await persistStore(store);
+      return {
+        user: target,
+        isBanned: Boolean(store.bannedUsers[target.userId]),
+      };
+    });
+
+    if (!updated) {
+      res.status(404).json({ error: "Account non trovato." });
+      return;
+    }
+
+    res.json({ profile: toPublicProfile(updated.user, updated.isBanned) });
+  });
+
   // 6. List public posts + ban info
   app.get("/api/forum/posts", async (req, res) => {
     const user = await getAuthenticatedUser(req);
@@ -972,7 +1199,12 @@ async function startServer() {
       return;
     }
     const store = await getStore();
-    const posts = sortForumPosts(store.posts).slice(0, 100);
+    const posts = sortForumPosts(store.posts)
+      .slice(0, 100)
+      .map((p) => {
+        const avatar = getVisibleAvatarUrl(store.users[p.authorId], user.userId);
+        return avatar ? { ...p, authorAvatarUrl: avatar } : p;
+      });
     res.json({
       posts,
       bannedUserIds: Object.keys(store.bannedUsers),
@@ -1063,7 +1295,11 @@ async function startServer() {
       return;
     }
 
-    res.status(201).json({ post: created });
+    res.status(201).json({
+      post: user.avatarUrl
+        ? { ...created, authorAvatarUrl: user.avatarUrl }
+        : created,
+    });
   });
 
   // 8. Delete own post (or any post when valid X-Admin-Code is presented)
@@ -1109,9 +1345,12 @@ async function startServer() {
     }
     const postId = String(req.params.postId || "");
     const store = await getStore();
-    const list = [...(store.commentsByPost[postId] || [])].sort(
-      (a, b) => a.createdAt - b.createdAt
-    );
+    const list = [...(store.commentsByPost[postId] || [])]
+      .sort((a, b) => a.createdAt - b.createdAt)
+      .map((c) => {
+        const avatar = getVisibleAvatarUrl(store.users[c.authorId], user.userId);
+        return avatar ? { ...c, authorAvatarUrl: avatar } : c;
+      });
     res.json({ comments: list });
   });
 
@@ -1196,7 +1435,11 @@ async function startServer() {
       res.status(404).json({ error: "Il post non esiste più." });
       return;
     }
-    res.status(201).json({ comment: result });
+    res.status(201).json({
+      comment: user.avatarUrl
+        ? { ...result, authorAvatarUrl: user.avatarUrl }
+        : result,
+    });
   });
 
   // 11. List known hunters
@@ -1208,14 +1451,83 @@ async function startServer() {
     }
     const store = await getStore();
     const hunters = Object.values(store.users)
-      .map((u) => ({
-        userId: u.userId,
-        nickname: u.nickname,
-        createdAt: u.createdAt,
-        isBanned: Boolean(store.bannedUsers[u.userId]),
-      }))
+      .map((u) => {
+        const avatar = getVisibleAvatarUrl(u, user.userId);
+        return {
+          userId: u.userId,
+          nickname: u.nickname,
+          createdAt: u.createdAt,
+          isBanned: Boolean(store.bannedUsers[u.userId]),
+          isPrivate: Boolean(u.isPrivate),
+          ...(avatar ? { avatarUrl: avatar } : {}),
+        };
+      })
       .sort((a, b) => b.createdAt - a.createdAt);
     res.json({ hunters });
+  });
+
+  // 11b. View dedicated hunter profile (server-enforced privacy check)
+  app.get("/api/hunters/:userId/profile", async (req, res) => {
+    const viewer = await getAuthenticatedUser(req);
+    if (!viewer) {
+      res.status(401).json({ error: "Devi accedere con il tuo account per vedere i profili." });
+      return;
+    }
+
+    const userId = String(req.params.userId || "").trim();
+    if (!userId || userId.length > 128 || !/^[a-zA-Z0-9_\-]+$/.test(userId)) {
+      res.status(400).json({ error: "ID cacciatore non valido." });
+      return;
+    }
+
+    const store = await getStore();
+    const target = store.users[userId];
+    if (!target) {
+      res.status(404).json({ error: "Cacciatore non trovato." });
+      return;
+    }
+
+    const isSelf = viewer.userId === target.userId;
+    const isPrivate = Boolean(target.isPrivate);
+
+    if (!isSelf && isPrivate) {
+      res.json({
+        canView: false,
+        isPrivate: true,
+        isSelf: false,
+        profile: {
+          userId: target.userId,
+          nickname: target.nickname,
+          isPrivate: true,
+        },
+        posts: [],
+      });
+      return;
+    }
+
+    const avatar = target.avatarUrl || undefined;
+    const posts = sortForumPosts(
+      store.posts.filter((p) => p.authorId === target.userId)
+    )
+      .slice(0, 50)
+      .map((p) => (avatar ? { ...p, authorAvatarUrl: avatar } : p));
+
+    res.json({
+      canView: true,
+      isPrivate,
+      isSelf,
+      profile: {
+        userId: target.userId,
+        nickname: target.nickname,
+        createdAt: target.createdAt,
+        bio: target.bio || "",
+        avatarUrl: avatar,
+        bannerUrl: target.bannerUrl || undefined,
+        isPrivate,
+        isBanned: Boolean(store.bannedUsers[target.userId]),
+      },
+      posts,
+    });
   });
 
   // =========================================================================
