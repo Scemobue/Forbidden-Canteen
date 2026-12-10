@@ -1,0 +1,81 @@
+{
+  "entities": {
+    "BannedUser": {
+      "title": "BannedUser",
+      "description": "Utente bannato dall'amministratore e bloccato dalla pubblicazione di nuovi post o commenti nel forum.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Identificativo univoco dell'utente bannato.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "nickname": {
+          "type": "string",
+          "description": "Nickname pubblico dell'utente al momento del ban.",
+          "minLength": 3,
+          "maxLength": 20
+        },
+        "bannedBy": {
+          "type": "string",
+          "description": "UID Firebase dell'amministratore che ha applicato il ban.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reason": {
+          "type": "string",
+          "description": "Motivazione sintetica della sospensione.",
+          "minLength": 0,
+          "maxLength": 200
+        },
+        "bannedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Timestamp server di creazione del ban."
+        }
+      },
+      "required": ["userId", "nickname", "bannedBy", "bannedAt"]
+    },
+    "AdminUser": {
+      "title": "AdminUser",
+      "description": "Account amministratore autorizzato alla moderazione Firestore.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "UID Firebase dell'amministratore.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin"],
+          "maxLength": 16
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["uid", "role", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/bannedUsers/{bannedUserId}": {
+      "schema": {
+        "$ref": "#/entities/BannedUser"
+      },
+      "description": "Collezione degli userId bannati dalla pubblicazione di nuovi post o commenti."
+    },
+    "/admins/{adminUid}": {
+      "schema": {
+        "$ref": "#/entities/AdminUser"
+      },
+      "description": "Elenco amministratori autorizzati per le regole Firestore."
+    }
+  }
+}

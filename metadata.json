@@ -1,0 +1,8 @@
+{
+  "name": "1012 MHWilds forum",
+  "description": "Tracker e compendio in italiano per Monster Hunter Wilds con tracciamento pezzi Basso e Alto Grado, materiali di forgia, abilità e debolezze mostri.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

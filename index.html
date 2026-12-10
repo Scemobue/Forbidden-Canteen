@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="it">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <title>The Forbidden Canteen — MH Wilds Forum &amp; Registro</title>
+    <meta
+      name="description"
+      content="Compendio e forum in italiano per Monster Hunter Wilds: traccia armature Basso e Alto Grado, armi, materiali, abilità e chatta con altri cacciatori."
+    />
+    <meta name="robots" content="index, follow" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#282119" />
+
+    <!-- PWA & Apple Mobile Web App -->
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Canteen MHW" />
+    <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+    <link rel="icon" type="image/png" sizes="32x32" href="/favicon-32x32.png" />
+    <link rel="icon" type="image/svg+xml" href="/icon.svg" />
+
+    <!-- Open Graph -->
+    <meta property="og:type" content="website" />
+    <meta property="og:locale" content="it_IT" />
+    <meta property="og:site_name" content="The Forbidden Canteen" />
+    <meta property="og:url" content="/" />
+    <meta property="og:title" content="The Forbidden Canteen — MH Wilds Forum &amp; Registro" />
+    <meta
+      property="og:description"
+      content="Compendio e forum in italiano per Monster Hunter Wilds: traccia armature Basso e Alto Grado, armi, materiali, abilità e chatta con altri cacciatori."
+    />
+    <meta property="og:image" content="/og-image.jpg" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The Forbidden Canteen — Taverna e Archivio Monster Hunter Wilds" />
+
+    <!-- Twitter / X -->
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="The Forbidden Canteen — MH Wilds Forum &amp; Registro" />
+    <meta
+      name="twitter:description"
+      content="Compendio e forum in italiano per Monster Hunter Wilds: traccia armature Basso e Alto Grado, armi, materiali, abilità e chatta con altri cacciatori."
+    />
+    <meta name="twitter:image" content="/og-image.jpg" />
+
+    <!-- Structured Data (JSON-LD) -->
+    <script type="application/ld+json">
+      {
+        "@context": "https://schema.org",
+        "@type": "WebApplication",
+        "name": "The Forbidden Canteen",
+        "alternateName": "Canteen MHW",
+        "description": "Compendio e forum in italiano per Monster Hunter Wilds: traccia armature Basso e Alto Grado, armi, materiali, abilità e chatta con altri cacciatori.",
+        "applicationCategory": "GameApplication",
+        "operatingSystem": "Web, iOS, Android, Windows, macOS",
+        "inLanguage": "it",
+        "image": "/og-image.jpg",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "EUR"
+        }
+      }
+    </script>
+
+    <!-- Dynamic canonical & route-aware LCP preload -->
+    <script>
+      (function () {
+        var origin = window.location.origin;
+        var canonicalUrl = origin + window.location.pathname;
+        var canonicalLink = document.querySelector('link[rel="canonical"]');
+        if (!canonicalLink) {
+          canonicalLink = document.createElement("link");
+          canonicalLink.rel = "canonical";
+          document.head.appendChild(canonicalLink);
+        }
+        canonicalLink.setAttribute("href", canonicalUrl);
+        var ogUrl = document.querySelector('meta[property="og:url"]');
+        if (ogUrl) ogUrl.setAttribute("content", canonicalUrl);
+        var ogImg = document.querySelector('meta[property="og:image"]');
+        if (ogImg) ogImg.setAttribute("content", origin + "/og-image.jpg");
+        var twImg = document.querySelector('meta[name="twitter:image"]');
+        if (twImg) twImg.setAttribute("content", origin + "/og-image.jpg");
+
+        var h = (location.hash || "").toLowerCase();
+        var href =
+          h === "#collezione-armature"
+            ? "/assets/aistudio/newhope_2b3ad7ec.webp"
+            : h === "#alto-grado" || h === "#vedi-collezione"
+            ? "/assets/aistudio/MHWilds-Gogmazios_Key_Art_001_bf5437aa.webp"
+            : h === "#basso-grado"
+            ? "/assets/aistudio/wilds_low_rank_a6632325.jpeg"
+            : h === "#forum" || h === "#crea-set"
+            ? ""
+            : "/assets/aistudio/MHWilds-Arkveld_Render_001_33437e89.webp";
+        if (href) {
+          var l = document.createElement("link");
+          l.rel = "preload";
+          l.as = "image";
+          l.href = href;
+          l.setAttribute("fetchpriority", "high");
+          document.head.appendChild(l);
+        }
+      })();
+    </script>
+
+    <link rel="preload" as="image" href="/assets/wilds_emblem_transparent.webp" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Cinzel:wght@700;800;900&family=IBM+Plex+Mono:wght@400;500;600&family=Source+Sans+3:ital,wght@0,400;0,500;0,600;0,700;1,400&family=Source+Serif+4:ital,opsz,wght@0,8..60,500;0,8..60,600;0,8..60,700;1,8..60,500&display=swap"
+      rel="stylesheet"
+    />
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
